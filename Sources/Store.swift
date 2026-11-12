@@ -9,7 +9,8 @@ struct Account: Codable, Identifiable, Hashable {
     var email: String
     var name: String
     var label: String?
-    var plan: String?              // pro, max, team ...
+    var plan: String?              // "Pro", "Max 5x", "Max 20x", "Team" ...
+    var planCheckedAt: Date?
     var orgName: String?
     var oauthAccountJSON: String?  // the ~/.claude.json "oauthAccount" object for this account
     var usage: Usage?
@@ -188,10 +189,11 @@ final class Store: ObservableObject {
         let built = cfgAccount ?? Self.oauthAccount(fromProfile: profile)
         let json = (try? JSONSerialization.data(withJSONObject: built, options: [.withoutEscapingSlashes])).map { String(decoding: $0, as: UTF8.self) }
         let email = acct["email"] as? String ?? "unknown"
-        let plan = (oauth["subscriptionType"] as? String) ?? ((acct["has_claude_max"] as? Bool) == true ? "max" : (acct["has_claude_pro"] as? Bool) == true ? "pro" : nil)
+        let plan = Self.plan(fromProfile: profile) ?? (oauth["subscriptionType"] as? String)
         if let i = accounts.firstIndex(where: { $0.id == uuid }) {
             accounts[i].email = email
             accounts[i].plan = plan
+            accounts[i].planCheckedAt = Date()
             accounts[i].orgName = org["name"] as? String
             accounts[i].signedOut = false
             accounts[i].error = nil
@@ -212,6 +214,24 @@ final class Store: ObservableObject {
               let cur = ClaudeConfig.oauthAccount(),
               (cur["accountUuid"] as? String) != id else { return }
         try? ClaudeConfig.setOAuthAccount(want)
+    }
+
+    /// The plan as it is now. The token's `subscriptionType` is frozen at sign in time, so an
+    /// upgrade (Pro to Max) only shows up in the profile.
+    static func plan(fromProfile p: [String: Any]) -> String? {
+        let a = p["account"] as? [String: Any] ?? [:]
+        let o = p["organization"] as? [String: Any] ?? [:]
+        let type = (o["organization_type"] as? String ?? "").lowercased()
+        let tier = (o["rate_limit_tier"] as? String ?? "").lowercased()
+        if type.contains("max") || tier.contains("max") || (a["has_claude_max"] as? Bool) == true {
+            if tier.contains("20x") { return "Max 20x" }
+            if tier.contains("5x") { return "Max 5x" }
+            return "Max"
+        }
+        if type.contains("enterprise") { return "Enterprise" }
+        if type.contains("team") { return "Team" }
+        if type.contains("pro") || (a["has_claude_pro"] as? Bool) == true { return "Pro" }
+        return nil
     }
 
     static func oauthAccount(fromProfile p: [String: Any]) -> [String: Any] {
@@ -281,6 +301,11 @@ final class Store: ObservableObject {
             accounts[idx].usage = u
             accounts[idx].usageAt = Date()
             accounts[idx].error = nil
+            if (accounts[idx].planCheckedAt.map { Date().timeIntervalSince($0) > 3600 } ?? true),
+               let prof = try? await ClaudeAPI.profile(token: token) {
+                if let p = Self.plan(fromProfile: prof) { accounts[idx].plan = p }
+                accounts[idx].planCheckedAt = Date()
+            }
         } catch let f as ClaudeAPI.HTTPFailure {
             if f.status == 429 {
                 backoffUntil[id] = Date().addingTimeInterval(max(f.retryAfter ?? 300, 120))
