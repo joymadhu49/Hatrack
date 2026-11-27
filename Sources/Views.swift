@@ -80,12 +80,15 @@ struct PanelView: View {
     @State private var code = ""
     @State private var renaming: String?
     @State private var renameText = ""
-    var now: Date = Date()
+    /// Pinned time for renders that need one; otherwise the clock. This used to be captured
+    /// once when the panel was built, so reset countdowns drifted for as long as the app ran.
+    var fixedNow: Date?
+    private var now: Date { fixedNow ?? Date() }
 
-    init(store: Store, now: Date = Date()) {
+    init(store: Store, now: Date? = nil) {
         self.store = store
         self.login = store.login
-        self.now = now
+        self.fixedNow = now
     }
 
     var body: some View {
@@ -96,7 +99,8 @@ struct PanelView: View {
 
             VStack(spacing: 8) {
                 if login.running || adding { addSection }
-                list
+                // Redraw each minute so countdowns stay right while the panel is open.
+                TimelineView(.everyMinute) { _ in list }
             }
             .glassGroup(spacing: 8)
 
@@ -197,7 +201,7 @@ struct PanelView: View {
     private func row(_ a: Account) -> some View {
         let isActive = a.id == store.activeID
         let week = a.usage?.week
-        let session = a.usage?.session
+        let session = a.sessionLimit
         let weekOut = (week?.left ?? 1) <= 0
         let usable = !a.signedOut && !weekOut && (session?.left ?? 1) > 0
         let color = hue(a)
@@ -258,15 +262,18 @@ struct PanelView: View {
                 .padding(.horizontal, 8).padding(.vertical, 5)
                 .background(RoundedRectangle(cornerRadius: 7).fill(Palette.warn.opacity(0.10)))
             } else if a.usage != nil {
+                // Plans with only weekly limits (Max, Ultra) report no session window, so
+                // the week gets the full width instead of an empty Session column.
                 HStack(spacing: 12) {
                     mini("Week", week, active: isActive)
-                    mini("Session", session, active: isActive)
+                    if session != nil { mini("Session", session, active: isActive) }
                 }
                 if let w = week, let (inText, atText) = Fmt.resetParts(w.resetsAt, now: now) {
                     Text("Week resets in \(inText)")
                         .font(.system(size: 9.5)).foregroundStyle(Palette.dim)
                         .help(atText)
                 }
+                ForEach(a.usage?.extras.filter { $0.left <= 30 } ?? []) { l in scopedChip(l) }
             } else if let e = a.error {
                 Text(e).font(.system(size: 10)).foregroundStyle(Palette.dim).lineLimit(1)
             } else {
@@ -287,7 +294,8 @@ struct PanelView: View {
         }
     }
 
-    /// "Week  81%" over a thin bar.
+    /// "Week  81%" over a thin bar. A missing limit (Max 20x reports no session window) is
+    /// shown as "None" in the muted colour, not as an empty red bar that reads as "used up".
     private func mini(_ title: String, _ l: Limit?, active: Bool) -> some View {
         let left = l?.left ?? 0
         let color = Palette.fill(left: left, active: active)
@@ -295,13 +303,37 @@ struct PanelView: View {
             HStack(spacing: 4) {
                 Text(title).font(.system(size: 9.5, weight: .medium)).foregroundStyle(Palette.dim)
                 Spacer(minLength: 0)
-                Text(l == nil ? "n/a" : "\(Int(left.rounded()))%")
-                    .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(left <= 30 ? color : .primary.opacity(0.9))
+                if l == nil {
+                    Text("None").font(.system(size: 10.5, weight: .medium)).foregroundStyle(Palette.dim)
+                } else {
+                    Text("\(Int(left.rounded()))%")
+                        .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(left <= 30 ? color : .primary.opacity(0.9))
+                }
             }
-            bar(left, color: color, height: 3)
+            if l == nil { Capsule().fill(Palette.track).frame(height: 3) }
+            else { bar(left, color: color, height: 3) }
         }
         .frame(maxWidth: .infinity)
+        .help(l == nil ? "No \(title.lowercased()) limit reported for this account" : "")
+    }
+
+    /// A per model weekly limit that is low or used up, e.g. "Fable used up · back in 20 hours".
+    private func scopedChip(_ l: Limit) -> some View {
+        let out = l.left <= 0
+        let tint = out ? Palette.bad : Palette.warn
+        return HStack(spacing: 6) {
+            Image(systemName: out ? "hourglass" : "exclamationmark.triangle.fill")
+                .font(.system(size: 9.5)).foregroundStyle(tint)
+            Text(out ? "\(l.title) used up" : "\(l.title) \(Int(l.left.rounded()))% left")
+                .font(.system(size: 10, weight: .medium)).lineLimit(1)
+            Spacer(minLength: 4)
+            if let (inText, atText) = Fmt.resetParts(l.resetsAt, now: now) {
+                Text("back in \(inText)").font(.system(size: 9.5)).foregroundStyle(Palette.dim).help(atText)
+            }
+        }
+        .padding(.horizontal, 8).padding(.vertical, 4)
+        .background(RoundedRectangle(cornerRadius: 7).fill(tint.opacity(0.10)))
     }
 
     private func bar(_ left: Double, color: Color, height: CGFloat) -> some View {

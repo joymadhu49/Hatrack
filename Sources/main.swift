@@ -18,7 +18,7 @@ if args.contains("-list") {
             var row: [String: Any] = ["email": a.email, "id": a.id, "active": a.id == s.activeID, "plan": a.plan ?? ""]
             if let e = a.error { row["error"] = e }
             row["limits"] = (a.usage?.limits ?? []).map { l -> [String: Any] in
-                ["kind": l.kind, "usedPercent": l.percent, "leftPercent": l.left,
+                ["kind": l.kind, "scope": l.scope ?? "", "usedPercent": l.percent, "leftPercent": l.left,
                  "resetsAt": l.resetsAt.map { ISO8601DateFormatter().string(from: $0) } ?? ""]
             }
             out.append(row)
@@ -148,7 +148,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         b.image = BarIcon.make()
         var text = ""
         if let a = store.active, let u = a.usage {
-            let l = store.barStyle == "session" ? u.session : store.barStyle == "week" ? u.week : nil
+            let l = store.barStyle == "session" ? (a.sessionLimit ?? u.week) : store.barStyle == "week" ? u.week : nil
             if let l { text = " \(Int(l.left.rounded()))%" }
         }
         b.title = text

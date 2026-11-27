@@ -80,7 +80,8 @@ struct Limit: Codable, Hashable, Identifiable {
     var group: String
     var percent: Double        // used, 0 to 100
     var resetsAt: Date?
-    var id: String { kind }
+    var scope: String? = nil   // e.g. "Fable" for a per model weekly limit
+    var id: String { kind + (scope.map { ":" + $0 } ?? "") }
 
     var left: Double { max(0, 100 - percent) }
 
@@ -89,6 +90,7 @@ struct Limit: Codable, Hashable, Identifiable {
         case "session": return "Session"
         case "weekly_all": return "Week"
         default:
+            if let scope, !scope.isEmpty { return scope }
             var k = kind
             if k.hasPrefix("weekly_") { k.removeFirst(7) }
             let words = k.split(separator: "_").map { $0.prefix(1).uppercased() + $0.dropFirst() }
@@ -113,7 +115,8 @@ struct Usage: Codable, Hashable {
                 out.append(Limit(kind: kind,
                                  group: l["group"] as? String ?? "",
                                  percent: (l["percent"] as? NSNumber)?.doubleValue ?? 0,
-                                 resetsAt: Usage.date(l["resets_at"])))
+                                 resetsAt: Usage.date(l["resets_at"]),
+                                 scope: Usage.scopeName(l["scope"])))
             }
         }
         // Older servers only send the named windows.
@@ -126,6 +129,19 @@ struct Usage: Codable, Hashable {
             out.append(Limit(kind: kind, group: group, percent: u.doubleValue, resetsAt: Usage.date(w["resets_at"])))
         }
         limits = out
+    }
+
+    /// Limits that are not the overall week or the session, such as a per model weekly cap.
+    var extras: [Limit] { limits.filter { $0.kind != "session" && $0.kind != "weekly_all" } }
+
+    /// `{"model": {"display_name": "Fable"}, "surface": null}` -> "Fable"
+    static func scopeName(_ v: Any?) -> String? {
+        guard let s = v as? [String: Any] else { return nil }
+        let names = ["model", "surface"].compactMap { key -> String? in
+            if let o = s[key] as? [String: Any] { return o["display_name"] as? String ?? o["id"] as? String }
+            return s[key] as? String
+        }
+        return names.isEmpty ? nil : names.joined(separator: " ")
     }
 
     static func date(_ v: Any?) -> Date? {

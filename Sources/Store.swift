@@ -21,6 +21,19 @@ struct Account: Codable, Identifiable, Hashable {
 
     var title: String { (label?.isEmpty == false ? label! : nil) ?? maskedEmail }
 
+    /// Ultra and Max plans only have weekly limits. The usage endpoint can still send an idle
+    /// session entry (0%, no reset time) for them, which is not a limit worth showing.
+    var weeklyOnly: Bool {
+        let p = (plan ?? "").lowercased()
+        return p.contains("ultra") || p.contains("max")
+    }
+
+    /// The session limit, if this account really has one running or can hit one.
+    var sessionLimit: Limit? {
+        guard let s = usage?.session else { return nil }
+        return weeklyOnly && s.resetsAt == nil ? nil : s
+    }
+
     /// Show only the start of the name part: alexand•••@example.com
     var maskedEmail: String { Account.mask(email) }
 
@@ -101,6 +114,11 @@ final class Store: ObservableObject {
             accounts = (try? dec.decode([Account].self, from: d)) ?? []
         }
         for a in accounts { vault[a.id] = Keychain.readVault(a.id) }
+        // Plan names now come from the profile's display name: re-check them once.
+        if !UserDefaults.standard.bool(forKey: "planDisplayName") {
+            for i in accounts.indices { accounts[i].planCheckedAt = nil }
+            UserDefaults.standard.set(true, forKey: "planDisplayName")
+        }
         if loadOnly { return }
         login.onExit = { [weak self] _ in
             Task { @MainActor in
@@ -217,10 +235,14 @@ final class Store: ObservableObject {
     }
 
     /// The plan as it is now. The token's `subscriptionType` is frozen at sign in time, so an
-    /// upgrade (Pro to Max) only shows up in the profile.
+    /// upgrade (Pro to Max) only shows up in the profile. Prefer the name Anthropic shows
+    /// ("Ultra"); fall back to reading the tier for profiles that do not send one.
     static func plan(fromProfile p: [String: Any]) -> String? {
         let a = p["account"] as? [String: Any] ?? [:]
         let o = p["organization"] as? [String: Any] ?? [:]
+        if let name = (o["plan_display_name"] as? String)?.trimmingCharacters(in: .whitespaces), !name.isEmpty {
+            return name
+        }
         let type = (o["organization_type"] as? String ?? "").lowercased()
         let tier = (o["rate_limit_tier"] as? String ?? "").lowercased()
         if type.contains("max") || tier.contains("max") || (a["has_claude_max"] as? Bool) == true {
