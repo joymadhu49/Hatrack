@@ -37,7 +37,7 @@
 | | |
 |---|---|
 | macOS | 14 Sonoma or later (Liquid Glass on macOS 26+) |
-| Build tools | Xcode 26 or its Command Line Tools (Swift 6.2, macOS 26 SDK) |
+| Build tools | Xcode 26 (Swift 6.2, macOS 26 SDK). The Command Line Tools alone are not enough: the SwiftUI macro plugin ships only inside Xcode.app. `build.sh` finds Xcode by itself, `xcode-select` does not need to point at it. |
 | Claude Code | Installed and signed in at least once (`claude` on your `PATH` or in `~/.local/bin`) |
 | Plan | A Claude subscription (Pro, Max, Team). API key logins have no usage endpoint. |
 
