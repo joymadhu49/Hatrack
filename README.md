@@ -37,7 +37,7 @@
 | | |
 |---|---|
 | macOS | 14 Sonoma or later (Liquid Glass on macOS 26+) |
-| Build tools | Xcode 26 or its Command Line Tools (Swift 6.2, macOS 26 SDK) |
+| Build tools | Apple's Command Line Tools (`xcode-select --install`). Xcode is not needed. |
 | Claude Code | Installed and signed in at least once (`claude` on your `PATH` or in `~/.local/bin`) |
 | Plan | A Claude subscription (Pro, Max, Team). API key logins have no usage endpoint. |
 
@@ -51,6 +51,11 @@ cd Hatrack
 
 `build.sh` compiles a universal binary (Apple silicon and Intel) with `swiftc`, signs it, copies it
 to `/Applications/Hatrack.app` and launches it. Without `--install` it only builds `build/Hatrack.app`.
+
+No Xcode needed: the script builds with the Command Line Tools alone. The macOS 27 SDK needs a
+SwiftUI compiler plugin that only ships with Xcode, so when Xcode is missing the script picks the
+newest installed SDK that works (the Command Line Tools keep the macOS 26 SDK alongside) and says
+which one it used. Set `SDKROOT` to choose an SDK yourself.
 
 Signing: the script uses the first **Developer ID Application** identity in your Keychain, or ad hoc
 signing when there is none. Pick one explicitly with:
